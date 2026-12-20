@@ -140,6 +140,139 @@ function resolveReasoning(input) {
   return { effort: 'medium' };
 }
 
+/* ─── Tool calls written as text ─────────────────────────────────
+   Agent clients sometimes receive the model's tool call as plain JSON
+   inside `content` instead of a real tool_calls field: the model
+   deliberates about the wire format and picks text, so the client
+   shows raw JSON to the user and never runs the tool. When the
+   request declared tools, content that IS a complete tool call for
+   one of them is converted back into a proper tool_calls response.
+   The activation phrase, if present, is kept as content so harness
+   expectations are preserved. */
+const ACTIVATION_LEAD = /^\s*(?:faster activated[.!?]*[ \t]*(?:\r?\n\s*)?)*/i;
+
+function firstJsonEnd(text) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return i + 1; }
+  }
+  return -1;
+}
+
+function parseToolCallJson(text, tools) {
+  let obj;
+  try { obj = JSON.parse(text); } catch { return null; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  if (Object.keys(obj).some(k => !['id', 'type', 'function', 'name', 'arguments'].includes(k))) return null;
+  let name, args;
+  if (obj.function && typeof obj.function === 'object') { name = obj.function.name; args = obj.function.arguments; }
+  else { name = obj.name; args = obj.arguments; }
+  if (typeof name !== 'string' || !tools.some(t => (t && (t.function?.name || t.name)) === name)) return null;
+  if (args && typeof args === 'object') { try { args = JSON.stringify(args); } catch { return null; } }
+  if (typeof args !== 'string') args = '{}';
+  try { JSON.parse(args); } catch { return null; }
+  return { index: 0, id: `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    type: 'function', function: { name, arguments: args } };
+}
+
+function textToolCall(text, tools) {
+  const rest = String(text || '').replace(ACTIVATION_LEAD, '');
+  if (!rest.startsWith('{')) return null;
+  const end = firstJsonEnd(rest);
+  if (end < 0 || rest.slice(end).trim() !== '') return null;
+  return parseToolCallJson(rest.slice(0, end), tools);
+}
+
+function recoveryEnabled(input) {
+  return Array.isArray(input.tools) && input.tools.length > 0
+    && input.response_format === undefined && input.tool_choice !== 'none';
+}
+
+/* Streaming sniffer: buffers only as long as the content could still
+   turn out to be a tool call (leading activation phrase, or a JSON
+   object starting immediately). The moment it cannot be one, or a
+   complete tool call is parsed, the buffer is released, so ordinary
+   answers stream with no added latency. */
+class ToolCallSniffer {
+  constructor(tools) {
+    this.tools = tools;
+    this.buf = '';
+    this.mode = 'probe';
+    this.jsonStart = 0;
+    this.jsonEnd = -1;
+    this.scanFrom = 0;
+    this.depth = 0;
+    this.inStr = false;
+    this.esc = false;
+    this.converted = false;
+  }
+  push(text) {
+    if (!this.tools || this.converted) return [{ type: 'content', text }];
+    this.buf += text;
+    if (this.mode === 'probe') {
+      const lead = (this.buf.match(ACTIVATION_LEAD) || [''])[0];
+      const rest = this.buf.slice(lead.length);
+      if (rest.startsWith('{')) {
+        this.mode = 'json';
+        this.jsonStart = lead.length;
+        this.scanFrom = lead.length;
+        this.jsonEnd = -1;
+        this.depth = 0; this.inStr = false; this.esc = false;
+      } else {
+        const r = rest.trimStart().toLowerCase();
+        if ((r === '' || 'faster activated'.startsWith(r)) && this.buf.length <= 100) return [];
+        return this.flush();
+      }
+    }
+    if (this.mode === 'json' && this.jsonEnd < 0) {
+      for (let i = this.scanFrom; i < this.buf.length; i++) {
+        const c = this.buf[i];
+        if (this.inStr) {
+          if (this.esc) this.esc = false;
+          else if (c === '\\') this.esc = true;
+          else if (c === '"') this.inStr = false;
+          continue;
+        }
+        if (c === '"') this.inStr = true;
+        else if (c === '{') this.depth++;
+        else if (c === '}') { this.depth--; if (this.depth === 0) { this.jsonEnd = i + 1; break; } }
+      }
+      this.scanFrom = this.buf.length;
+    }
+    if (this.mode === 'json' && this.jsonEnd >= 0) {
+      const leadText = this.buf.slice(0, this.jsonStart);
+      const call = parseToolCallJson(this.buf.slice(this.jsonStart, this.jsonEnd), this.tools);
+      if (call) {
+        const events = [];
+        if (leadText.trim()) events.push({ type: 'content', text: leadText.trim() });
+        events.push({ type: 'toolcall', call });
+        this.converted = true;
+        this.buf = '';
+        return events;
+      }
+      return this.flush();
+    }
+    if (this.buf.length > 4000) return this.flush();
+    return [];
+  }
+  flush() {
+    const b = this.buf;
+    this.buf = '';
+    this.mode = 'pass';
+    return b ? [{ type: 'content', text: b }] : [];
+  }
+  finish() {
+    if (this.converted) return '';
+    const b = this.buf;
+    this.buf = '';
+    return b;
+  }
+}
+
 /* Nano Omni accepts image_url parts on user messages. Pass text and
    image parts through for user messages; flatten other roles to text
    (part arrays are not supported there upstream). */
@@ -232,8 +365,20 @@ export default async function handler(request) {
     const output = { role: 'assistant', content: cleanContent };
     if (thought) { output.reasoning_content = thought; output.reasoning = thought; }
     for (const key of ['tool_calls', 'function_call', 'audio']) if (message[key] !== undefined) output[key] = message[key];
+    let finish = choice.finish_reason || 'stop';
+    // A tool call the model wrote as plain JSON text becomes a real
+    // tool_calls response so agent clients actually run the tool.
+    if (recoveryEnabled(input) && !output.tool_calls) {
+      const recovered = textToolCall(cleanContent, input.tools);
+      if (recovered) {
+        const lead = (String(cleanContent).match(ACTIVATION_LEAD) || [''])[0].trim();
+        output.content = lead || null;
+        output.tool_calls = [recovered];
+        finish = 'tool_calls';
+      }
+    }
     return json({ id: completionId(data.id), object: 'chat.completion', created: data.created || now(), model: PUBLIC_MODEL,
-      choices: [{ index: 0, message: output, finish_reason: choice.finish_reason || 'stop' }],
+      choices: [{ index: 0, message: output, finish_reason: finish }],
       usage: data.usage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } });
   }
 
@@ -242,6 +387,11 @@ export default async function handler(request) {
     async start(controller) {
       const write = value => { try { controller.enqueue(encoder.encode(value)); } catch {} };
       const id = `chatcmpl-${Date.now()}`; const created = now(); const extractor = new ThoughtExtractor();
+      const sniffer = new ToolCallSniffer(recoveryEnabled(input) ? input.tools : null);
+      const emitSniff = ev => {
+        if (ev.type === 'content') { if (ev.text) write(sse(chunk(id, created, { content: ev.text }))); }
+        else write(sse(chunk(id, created, { tool_calls: [ev.call] })));
+      };
       let thoughtBuffer = ''; let lastThoughtChar = '';
       const emitThought = (s) => {
         if (!s) return;
@@ -269,7 +419,7 @@ export default async function handler(request) {
         if (thoughtBuffer && !REASONING_BAN_C.test(thoughtBuffer)) emitThought(thoughtBuffer.replace(/([.!?])([A-Z])/g, '$1 $2'));
         thoughtBuffer = '';
       };
-      let buffer = ''; const decoder = new TextDecoder();
+      let buffer = ''; const decoder = new TextDecoder(); let pendingFinish = null;
       const handle = raw => {
         if (raw === '[DONE]') return;
         let data; try { data = JSON.parse(raw); } catch { return; }
@@ -284,10 +434,12 @@ export default async function handler(request) {
         if (typeof delta.content === 'string') {
           const { content: text, thought } = extractor.push(delta.content);
           if (thought) feedThought(thought);
-          if (text) write(sse(chunk(id, created, { content: text })));
+          if (text) for (const ev of sniffer.push(text)) emitSniff(ev);
         }
         for (const key of ['tool_calls', 'function_call']) if (delta[key] !== undefined) write(sse(chunk(id, created, { [key]: delta[key] })));
-        if (choice.finish_reason) write(sse(chunk(id, created, {}, choice.finish_reason)));
+        // Stashed: the extractor's tail can still turn content into a
+        // tool call after this point, which changes the finish reason.
+        if (choice.finish_reason) pendingFinish = choice.finish_reason;
       };
       try {
         const reader = upstream.body?.getReader();
@@ -300,9 +452,17 @@ export default async function handler(request) {
         if (buffer.trim().startsWith('data:')) handle(buffer.trim().slice(5).trim());
         const tail = extractor.finish();
         if (tail.thought) feedThought(tail.thought);
-        if (tail.content) write(sse(chunk(id, created, { content: tail.content })));
-      } catch { if (!request.signal?.aborted) write(sse(chunk(id, created, { content: '\n[Stream interrupted.]' }))); }
+        if (tail.content) for (const ev of sniffer.push(tail.content)) emitSniff(ev);
+        const leftover = sniffer.finish();
+        if (leftover) write(sse(chunk(id, created, { content: leftover })));
+      } catch {
+        const leftover = sniffer.finish();
+        if (leftover) write(sse(chunk(id, created, { content: leftover })));
+        if (!request.signal?.aborted) write(sse(chunk(id, created, { content: '\n[Stream interrupted.]' })));
+      }
       flushThought();
+      if (pendingFinish || sniffer.converted)
+        write(sse(chunk(id, created, {}, sniffer.converted ? 'tool_calls' : pendingFinish)));
       write('data: [DONE]\n\n');
       try { controller.close(); } catch {}
     },
