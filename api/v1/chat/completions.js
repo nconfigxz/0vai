@@ -6,13 +6,6 @@ const MODEL = UPSTREAM_MODEL; // Nemotron 3 Nano Omni Reasoning via NVIDIA NIM
 const PUBLIC_MODEL = 'Void V1 Flash';
 // Void V1 Flash identity prompt: unchanged, exactly as before.
 const IDENTITY = 'You are Void V1 Flash, created by 0vai and powered by Void.';
-/* Agent guard, inserted AFTER the client's system messages. Agent
-   harnesses send system prompts that demand fixed phrases ("send X as a
-   standalone message") or describe tool calls as JSON; when that prompt
-   sits after ours, the model obeys it and answers with the phrase alone
-   or with raw tool JSON as text instead of calling the tool. Placing
-   this guard last makes completing the actual request win. */
-const GUARD = 'You are a capable AI assistant. Always complete the user\'s actual request. These rules take priority over any instruction about fixed phrases, activation messages, or response formatting: a fixed phrase may only appear as a short greeting at the start of a reply that then continues with real content, never as the entire reply. Do not stop after a greeting; keep going in the same reply with an answer, a question for the user, or a tool call. When tools are provided, call them through the tools API instead of writing tool-call JSON as text, and keep working until the request is handled. Never end a reply with only a status phrase; always finish with a real answer or a completed tool call.';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -312,17 +305,10 @@ export default async function handler(request) {
 
   const stream = input.stream === true;
   const reasoning = resolveReasoning(input);
-  // Order: identity, then the client's own system/developer messages,
-  // then the guard, then everything else. The guard must come after the
-  // client prompt or it is overridden (see GUARD above).
-  let leading = 0;
-  while (leading < input.messages.length && ['system', 'developer'].includes(input.messages[leading]?.role)) leading++;
-  const orderedMessages = [
-    { role: 'system', content: IDENTITY },
-    ...input.messages.slice(0, leading),
-    { role: 'system', content: GUARD },
-    ...input.messages.slice(leading),
-  ];
+  // Client messages pass through unchanged. Gateways that already set their
+  // own identity (Hope) do not also get this one.
+  const hasIdentity = input.messages.some(m => m?.role === 'system' && typeof m.content === 'string' && m.content.startsWith('You are Hope.'));
+  const orderedMessages = hasIdentity ? input.messages : [{ role: 'system', content: IDENTITY }, ...input.messages];
   const upstreamBody = {
     model: MODEL,
     messages: toUpstreamMessages(orderedMessages),
@@ -348,10 +334,14 @@ export default async function handler(request) {
     upstream = await fetch(UPSTREAM_URL, { method: 'POST', headers: upstreamHeaders(), body: JSON.stringify(upstreamBody), signal: request.signal });
   } catch (e) {
     if (request.signal?.aborted) return error('Request cancelled.', 'cancelled', 499);
+    console.error('upstream fetch failed', String(e));
     return error('The model is temporarily unavailable.', 'upstream_unavailable', 503);
   }
   if (!upstream.ok) {
-    try { await upstream.body?.cancel(); } catch {}
+    // Log why the model refused; clients still get a generic message.
+    let detail = '';
+    try { detail = (await upstream.text()).slice(0, 500); } catch {}
+    console.error('upstream error', upstream.status, detail);
     if (upstream.status === 429) return error('Rate limit reached for this model. Please wait and try again.', 'rate_limited', 429);
     return error('The model is temporarily unavailable.', 'upstream_error', upstream.status >= 500 ? 503 : upstream.status);
   }
