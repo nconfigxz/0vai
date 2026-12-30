@@ -14,36 +14,36 @@ const MODEL = {
   powered_by:   'Void',
   name:         'Void V1 Flash',
   display_name: 'Void V1 Flash',
-  description:  '31B hybrid MoE reasoning model (3B active per token, 262K context) created by 0vai, powered by Void.',
+  description:  '120B hybrid MoE vision-language reasoning model (12B active per token, 1M context) created by 0vai, powered by Void.',
   icon_url:     'https://0vai.vercel.app/ico.webp',
   type:         'chat',
 
   architecture: {
-    modality:          'text->text',
+    modality:          'text+image+video->text',
     tokenizer:         'Other',
     instruct_type:     'none',
-    num_parameters:    31000000000,   // 31B total (Nemotron 3 Nano Omni)
-    active_parameters: 3000000000,    // ~3B active (MoE)
+    num_parameters:    120000000000,  // 120B total (Nemotron 3.5 Super VL)
+    active_parameters: 12000000000,   // ~12B active (MoE)
   },
 
-  // Limits now match the real upstream (Nemotron 3 Nano Omni
-  // Reasoning on NVIDIA NIM): 262,144 context, 65,536 max completion.
-  // Name, description and identity above are unchanged.
+  // Limits match the real upstream (Nemotron 3.5 Super VL
+  // Reasoning on NVIDIA NIM): 1,048,576 context, 131,072 max completion.
+  // Name and identity above are unchanged.
   top_provider: {
-    context_length:        262144,
-    max_completion_tokens: 65536,
+    context_length:        1048576,
+    max_completion_tokens: 131072,
     is_moderated:          false,
   },
 
-  context_length:        262144,
-  context_window:        262144,
-  max_output_tokens:     65536,
-  max_completion_tokens: 65536,
-  max_tokens:            65536,
+  context_length:        1048576,
+  context_window:        1048576,
+  max_output_tokens:     131072,
+  max_completion_tokens: 131072,
+  max_tokens:            131072,
 
   supported_parameters: [
-    'reasoning_effort', 'reasoning', 'include_reasoning', 'max_tokens',
-    'temperature', 'stream', 'reasoning_budget', 'tools', 'tool_choice', 'response_format',
+    'reasoning_effort', 'reasoning', 'include_reasoning', 'reasoning_budget', 'max_tokens',
+    'temperature', 'top_p', 'stream', 'tools', 'tool_choice', 'response_format',
   ],
 
   capabilities: {
