@@ -1,22 +1,20 @@
 /* ═══════════════════════════════════════════════════════════════════
    Shared upstream config — every Void / 0v model now runs on
-   NVIDIA Nemotron 3 Nano Omni 30B A3B Reasoning via the NVIDIA NIM
-   API. Chosen over Laguna XS 2.1 because it is much faster while
-   still emitting native reasoning on every prompt shape tested
-   (trivial, coding, greeting, search queries; reasoning first chunk
-   typically under a second).
+   NVIDIA Nemotron 3.5 Super VL 120B A12B Reasoning via the NVIDIA NIM
+   API. It is a hybrid Mamba-2-Transformer Mixture-of-Experts
+   vision-language model with a C-RADIO vision encoder.
 
    Model id verified against the live NVIDIA catalog
    (GET https://integrate.api.nvidia.com/v1/models):
-   nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-   (31B total / ~3B active hybrid Mamba2-Transformer MoE, 262,144
-   context, max_tokens max 65,536 per the NVIDIA API reference).
+   nvidia/nemotron-3.5-super-vl-120b-a12b
+   (120B total / 12B active, 262,144 context and max_tokens max 65,536
+   in this deployment).
 
-   Reasoning control: this deployment rejects the OpenRouter-style
-   `reasoning` / `include_reasoning` objects (HTTP 400). Use
-   `reasoning_budget` (max reasoning tokens) plus
-   chat_template_kwargs.enable_thinking instead — see
-   reasoningParams() below, used by every caller.
+   Reasoning control: Super VL uses `reasoning_effort` (low / medium /
+   high) and chat_template_kwargs.enable_thinking. Token-budget fields
+   such as `reasoning_budget` / `thinking_token_budget` can leave the
+   visible answer empty when the budget runs out, so reasoningParams()
+   maps request budgets to an effort level instead.
 
    API key: set NVIDIA_API_KEY in Vercel > Project > Settings >
    Environment Variables. The env var ALWAYS wins. The fallback below
@@ -38,10 +36,10 @@ function env(name) {
 
 export const UPSTREAM_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 export const UPSTREAM_URL = `${UPSTREAM_BASE_URL}/chat/completions`;
-export const UPSTREAM_MODEL = env('NVIDIA_MODEL') || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
+export const UPSTREAM_MODEL = env('NVIDIA_MODEL') || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 
-/* Hard limits of nemotron-3-nano-omni-30b-a3b-reasoning — clamp so
-   the upstream never rejects a request. */
+/* Deployment limits for nvidia/nemotron-3.5-super-vl-120b-a12b — clamp
+   so the upstream never rejects a request. */
 export const MODEL_CONTEXT_LENGTH = 262144;
 export const MAX_COMPLETION_TOKENS = 65536;
 
@@ -62,24 +60,31 @@ export function upstreamHeaders() {
    {max_tokens} (the public completions endpoint). Returns fields to
    merge into the request body. */
 export function reasoningParams(reasoning) {
+  const OFF = { chat_template_kwargs: { enable_thinking: false } };
+  if (!reasoning || reasoning === false) return OFF;
+  const effortFor = value => {
+    const raw = String(value).toLowerCase();
+    const known = { low: 'low', rapid: 'low', medium: 'medium', high: 'high', extrahigh: 'high', max: 'high' }[raw];
+    if (known) return known;
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) return n <= 256 ? 'low' : n <= 512 ? 'medium' : 'high';
+    return 'medium';
+  };
+  let effort = 'medium';
   if (typeof reasoning === 'number') {
-    return reasoning > 0
-      ? { reasoning_budget: Math.floor(reasoning), chat_template_kwargs: { enable_thinking: true } }
-      : { chat_template_kwargs: { enable_thinking: false } };
-  }
-  if (!reasoning) return { chat_template_kwargs: { enable_thinking: false } };
-  let budget = null;
-  if (typeof reasoning === 'string') {
-    budget = { low: 512, rapid: 512, medium: 1024, high: 2048, extrahigh: 2048, max: 2048 }[reasoning.toLowerCase()] ?? 1024;
+    if (reasoning <= 0) return OFF;
+    effort = effortFor(reasoning);
+  } else if (typeof reasoning === 'string') {
+    effort = effortFor(reasoning);
   } else if (typeof reasoning === 'object') {
+    if (reasoning.enabled === false) return OFF;
     if (Number.isFinite(Number(reasoning.max_tokens)) && Number(reasoning.max_tokens) > 0) {
-      budget = Math.floor(Number(reasoning.max_tokens));
+      effort = effortFor(Number(reasoning.max_tokens));
     } else if (reasoning.effort) {
-      budget = { low: 512, rapid: 512, medium: 1024, high: 2048, extrahigh: 2048, max: 2048 }[String(reasoning.effort).toLowerCase()] ?? 1024;
+      effort = effortFor(reasoning.effort);
     }
-    if (reasoning.enabled === false) return { chat_template_kwargs: { enable_thinking: false } };
   }
-  return { reasoning_budget: budget ?? 1024, chat_template_kwargs: { enable_thinking: true } };
+  return { reasoning_effort: effort, chat_template_kwargs: { enable_thinking: true } };
 }
 
 export function clampMaxTokens(value, fallback = 8192) {
