@@ -7,8 +7,8 @@
    Model id verified against the live NVIDIA catalog
    (GET https://integrate.api.nvidia.com/v1/models):
    nvidia/nemotron-3.5-super-vl-120b-a12b
-   (120B total / 12B active, 262,144 context and max_tokens max 65,536
-   in this deployment).
+   (120B total / 12B active, up to 1,048,576 context and 131,072
+   max_tokens on NVIDIA NIM).
 
    Reasoning control: Super VL uses `reasoning_effort` (low / medium /
    high) and chat_template_kwargs.enable_thinking. Token-budget fields
@@ -40,8 +40,8 @@ export const UPSTREAM_MODEL = env('NVIDIA_MODEL') || 'nvidia/nemotron-3.5-super-
 
 /* Deployment limits for nvidia/nemotron-3.5-super-vl-120b-a12b — clamp
    so the upstream never rejects a request. */
-export const MODEL_CONTEXT_LENGTH = 262144;
-export const MAX_COMPLETION_TOKENS = 65536;
+export const MODEL_CONTEXT_LENGTH = 1048576;
+export const MAX_COMPLETION_TOKENS = 131072;
 
 export function upstreamApiKey() {
   return env('NVIDIA_API_KEY') || FALLBACK_KEY;
@@ -87,7 +87,7 @@ export function reasoningParams(reasoning) {
   return { reasoning_effort: effort, chat_template_kwargs: { enable_thinking: true } };
 }
 
-export function clampMaxTokens(value, fallback = 8192) {
+export function clampMaxTokens(value, fallback = 16384) {
   const n = Number(value);
   const base = Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
   return Math.max(1, Math.min(base, MAX_COMPLETION_TOKENS));
