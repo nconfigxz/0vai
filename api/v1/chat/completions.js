@@ -342,6 +342,7 @@ export default async function handler(request) {
     let detail = '';
     try { detail = (await upstream.text()).slice(0, 500); } catch {}
     console.error('upstream error', upstream.status, detail);
+    if (detail.includes('content safety screening')) return error('Content safety screening is temporarily unavailable.', 'safety_check_unavailable', 503);
     if (upstream.status === 429) return error('Rate limit reached for this model. Please wait and try again.', 'rate_limited', 429);
     return error('The model is temporarily unavailable.', 'upstream_error', upstream.status >= 500 ? 503 : upstream.status);
   }
