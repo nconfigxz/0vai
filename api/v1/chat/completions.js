@@ -21,7 +21,7 @@ const completionId = id => typeof id === 'string' && id ? id.replace(/[^a-zA-Z0-
 
 /* ─── Show thinkings ────────────────────────────────────────────────
    Thought used to be stripped and thrown away here. Now <think> spans
-   inside `content` are MOVED into reasoning / reasoning_content, and
+   inside `content` are MOVED into reasoning_content, and
    native provider reasoning is passed through, so API clients can
    display the thinking instead of losing it. */
 function extractThoughts(text) {
@@ -82,7 +82,8 @@ function sse(payload) { return `data: ${JSON.stringify(payload)}\n\n`; }
 function chunk(id, created, delta, finish_reason = null) {
   return { id, object: 'chat.completion.chunk', created, model: PUBLIC_MODEL, choices: [{ index: 0, delta, finish_reason }] };
 }
-const thinkDelta = text => ({ reasoning_content: text, reasoning: text });
+// One field only: clients that read both reasoning fields show the thinking twice.
+const thinkDelta = text => ({ reasoning_content: text });
 
 function reasoningOf(delta) {
   if (typeof delta?.reasoning_content === 'string' && delta.reasoning_content) return delta.reasoning_content;
@@ -354,7 +355,7 @@ export default async function handler(request) {
     const { thought: taggedThought, content: cleanContent } = extractThoughts(message.content);
     const thought = cleanThoughtSentences(reasoningOf(message) || taggedThought);
     const output = { role: 'assistant', content: cleanContent };
-    if (thought) { output.reasoning_content = thought; output.reasoning = thought; }
+    if (thought) output.reasoning_content = thought;
     for (const key of ['tool_calls', 'function_call', 'audio']) if (message[key] !== undefined) output[key] = message[key];
     let finish = choice.finish_reason || 'stop';
     // A tool call the model wrote as plain JSON text becomes a real
