@@ -64,13 +64,13 @@ export function reasoningParams(reasoning) {
   if (!reasoning || reasoning === false) return OFF;
   const effortFor = value => {
     const raw = String(value).toLowerCase();
-    const known = { low: 'low', rapid: 'low', medium: 'medium', high: 'high', extrahigh: 'high', max: 'high' }[raw];
+    const known = { minimal: 'low', low: 'low', rapid: 'low', medium: 'low', high: 'high', xhigh: 'high', extrahigh: 'high', extra_high: 'high', max: 'high', maximum: 'high' }[raw];
     if (known) return known;
     const n = Number(value);
-    if (Number.isFinite(n) && n > 0) return n <= 256 ? 'low' : n <= 512 ? 'medium' : 'high';
-    return 'medium';
+    if (Number.isFinite(n) && n > 0) return n <= 512 ? 'low' : 'high';
+    return 'low';
   };
-  let effort = 'medium';
+  let effort = 'low';
   if (typeof reasoning === 'number') {
     if (reasoning <= 0) return OFF;
     effort = effortFor(reasoning);

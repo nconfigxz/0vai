@@ -95,31 +95,19 @@ function reasoningOf(delta) {
   return '';
 }
 
-/* Reasoning sentences that merely recite instructions, identity rules,
-   or the token budget are dropped before they reach API clients. The
-   upstream model loves to narrate "thinking token budget: 16384" and
-   quote the system prompt back; clients should see the actual task
-   reasoning, not the scaffolding. */
-const REASONING_BAN_C = /token budget|thinking token budget|reasoning budget|system prompt|follow (the |your )?[a-z ]{0,30}instructions?|according to (the )?(instructions|identity|system)|never reveal|internal provider|upstream model|system says|developer says|maintain your identity|you are (hope|void|0vai|0|00|000|v|vv|vvv)\b/i;
-function cleanThoughtSentences(text) {
-  let t = String(text || '').replace(/([.!?])([A-Z])/g, '$1 $2');
-  t = t.split(/\n\s*\n/).map(para => para.split(/(?<=[.!?])\s+/).filter(x => !REASONING_BAN_C.test(x)).join(' ').trim()).filter(Boolean).join('\n\n');
-  return t.trim();
-}
-
 /* Reasoning is ON by default so clients see thinking. Opt out with
    reasoning_effort:"none", think:false, include_reasoning:false, or
    reasoning:{enabled:false} / reasoning:{effort:"none"}. */
 function resolveReasoning(input) {
   if (input.include_reasoning === false) return null;
-  const norm = v => ({ default: 'medium', rapid: 'low', low: 'low', medium: 'medium', high: 'high', extrahigh: 'high', max: 'high' }[String(v).toLowerCase()]);
+  const norm = v => ({ default: 'low', minimal: 'low', rapid: 'low', low: 'low', medium: 'low', high: 'high', xhigh: 'high', extrahigh: 'high', extra_high: 'high', max: 'high', maximum: 'high' }[String(v).toLowerCase()]);
   const r = input.reasoning;
   if (r && typeof r === 'object') {
     if (r.enabled === false) return null;
     if (r.effort !== undefined) {
       const rawEffort = String(r.effort).toLowerCase();
       if (rawEffort === 'none' || rawEffort === 'off') return null;
-      return { effort: norm(rawEffort) || 'medium' };
+      return { effort: norm(rawEffort) || 'low' };
     }
     if (Number.isFinite(Number(r.max_tokens)) && Number(r.max_tokens) > 0)
       return { max_tokens: Math.floor(Number(r.max_tokens)) };
@@ -131,7 +119,7 @@ function resolveReasoning(input) {
     if (e) return { effort: e };
   }
   if (input.think === false) return null;
-  return { effort: 'medium' };
+  return { effort: 'low' };
 }
 
 /* ─── Tool calls written as text ─────────────────────────────────
@@ -290,6 +278,10 @@ function toUpstreamMessages(messages) {
         const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
         if (typeof url === 'string' && url) parts.push({ type: 'image_url', image_url: { url } });
       }
+      else if (part?.type === 'video_url' || part?.type === 'input_video') {
+        const url = typeof part.video_url === 'string' ? part.video_url : part.video_url?.url;
+        if (typeof url === 'string' && url) parts.push({ type: 'video_url', video_url: { url } });
+      }
       else if (typeof part?.text === 'string') parts.push({ type: 'text', text: part.text });
     }
     return { ...m, content: parts };
@@ -315,7 +307,7 @@ export default async function handler(request) {
     messages: toUpstreamMessages(orderedMessages),
     stream,
     temperature: typeof input.temperature === 'number' ? input.temperature : 0.7,
-    max_tokens: clampMaxTokens(input.max_tokens ?? input.max_completion_tokens, 8192),
+    max_tokens: clampMaxTokens(input.max_tokens ?? input.max_completion_tokens, 16384),
   };
   for (const key of ['tools', 'tool_choice', 'response_format', 'stop', 'top_p', 'top_k', 'seed', 'frequency_penalty', 'presence_penalty']) {
     if (input[key] !== undefined) upstreamBody[key] = input[key];
@@ -353,7 +345,7 @@ export default async function handler(request) {
     const choice = data?.choices?.[0] || {};
     const message = choice.message || {};
     const { thought: taggedThought, content: cleanContent } = extractThoughts(message.content);
-    const thought = cleanThoughtSentences(reasoningOf(message) || taggedThought);
+    const thought = reasoningOf(message) || taggedThought;
     const output = { role: 'assistant', content: cleanContent };
     if (thought) output.reasoning_content = thought;
     for (const key of ['tool_calls', 'function_call', 'audio']) if (message[key] !== undefined) output[key] = message[key];
@@ -384,33 +376,8 @@ export default async function handler(request) {
         if (ev.type === 'content') { if (ev.text) write(sse(chunk(id, created, { content: ev.text }))); }
         else write(sse(chunk(id, created, { tool_calls: [ev.call] })));
       };
-      let thoughtBuffer = ''; let lastThoughtChar = '';
-      const emitThought = (s) => {
-        if (!s) return;
-        let out = s;
-        if (lastThoughtChar && /[.!?]$/.test(lastThoughtChar) && /^[A-Za-z0-9"“(]/.test(out)) out = ' ' + out;
-        lastThoughtChar = out.slice(-1);
-        write(sse(chunk(id, created, thinkDelta(out))));
-      };
-      const feedThought = (t) => {
-        thoughtBuffer += t;
-        thoughtBuffer = thoughtBuffer.replace(/([.!?])([A-Z])/g, '$1 $2');
-        for (;;) {
-          const m = /[.!?]["”']?\s+/.exec(thoughtBuffer);
-          if (!m) break;
-          const end = m.index + m[0].length;
-          const raw = thoughtBuffer.slice(0, end);
-          thoughtBuffer = thoughtBuffer.slice(end);
-          const sepMatch = /\s+$/.exec(raw);
-          const sep = sepMatch ? sepMatch[0] : '';
-          const core = sep ? raw.slice(0, raw.length - sep.length) : raw;
-          if (!REASONING_BAN_C.test(core)) emitThought(core + sep);
-        }
-      };
-      const flushThought = () => {
-        if (thoughtBuffer && !REASONING_BAN_C.test(thoughtBuffer)) emitThought(thoughtBuffer.replace(/([.!?])([A-Z])/g, '$1 $2'));
-        thoughtBuffer = '';
-      };
+      // Reasoning is forwarded exactly as the model wrote it.
+      const feedThought = text => write(sse(chunk(id, created, thinkDelta(text))));
       let buffer = ''; const decoder = new TextDecoder(); let pendingFinish = null;
       const handle = raw => {
         if (raw === '[DONE]') return;
@@ -452,7 +419,6 @@ export default async function handler(request) {
         if (leftover) write(sse(chunk(id, created, { content: leftover })));
         if (!request.signal?.aborted) write(sse(chunk(id, created, { content: '\n[Stream interrupted.]' })));
       }
-      flushThought();
       if (pendingFinish || sniffer.converted)
         write(sse(chunk(id, created, {}, sniffer.converted ? 'tool_calls' : pendingFinish)));
       write('data: [DONE]\n\n');

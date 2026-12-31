@@ -48,6 +48,8 @@ const MODEL = {
 
   capabilities: {
     reasoning: true, reasoning_effort: true,
+    vision: true, video_input: true,
+    reasoning_effort_levels: ['none', 'low', 'high'],
     thinking: true, tools: true, streaming: true,
     function_calling: true, parallel_tool_calls: true,
   },

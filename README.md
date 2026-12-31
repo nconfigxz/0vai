@@ -12,7 +12,7 @@ Through the API you get:
 
 - An OpenAI-compatible `POST /v1/chat/completions` endpoint at `https://0vai.vercel.app/api/v1`.
 - Streamed responses with visible reasoning for clients that display it.
-- Reasoning controls through `reasoning_effort` (`low`, `medium`, `high`) and function calling through standard `tools` and `tool_choice` fields.
+- Reasoning controls through `reasoning_effort` (`none`, `low`, `high`) and function calling through standard `tools` and `tool_choice` fields.
 - Free API keys from the site API keys page. Add yours as `Authorization: Bearer void_sk_...` and set `"model": "void-v1-flash"`.
 
 ## Features
@@ -79,7 +79,7 @@ curl https://0vai.vercel.app/api/v1/chat/completions \
 Useful options:
 
 - `stream: true` for server-sent events, including streamed reasoning deltas.
-- `reasoning_effort`: `low`, `medium`, or `high`. Omit it for the balanced default, or set `"reasoning_effort": "none"` to turn reasoning off.
+- `reasoning_effort`: `none`, `low`, or `high`. Omit it for `low`; `none` turns reasoning off.
 - `tools` and `tool_choice` are supported for function calling and agentic workflows.
 - `max_tokens` controls the maximum response length.
 
