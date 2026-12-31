@@ -92,3 +92,18 @@ export function clampMaxTokens(value, fallback = 16384) {
   const base = Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
   return Math.max(1, Math.min(base, MAX_COMPLETION_TOKENS));
 }
+
+/* NVIDIA sometimes answers 404 "Function not found" for a model it still
+   lists. Retry once on the previous model so chats keep working. */
+export const FALLBACK_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
+
+export async function upstreamFetch(init) {
+  const response = await fetch(UPSTREAM_URL, init);
+  if (response.status !== 404) return response;
+  console.error('primary model returned 404, using fallback');
+  const body = JSON.parse(init.body);
+  body.model = FALLBACK_MODEL;
+  delete body.reasoning_effort;
+  if (body.max_tokens > 65536) body.max_tokens = 65536;
+  return fetch(UPSTREAM_URL, { ...init, body: JSON.stringify(body) });
+}
