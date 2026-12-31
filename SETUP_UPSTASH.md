@@ -3,7 +3,7 @@
 This walkthrough shows you **exactly where to click in Vercel** to make the
 Issues feature persist data across all users. The code already auto-detects
 Upstash — you only need to install the integration once. No code changes
-required after this.
+required after this..
 
 ---
 
