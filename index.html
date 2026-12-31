@@ -815,23 +815,11 @@ body.themed .speed-timer {
   <!-- Reasoning level floating menu -->
   <div id="reasoning-menu-popup">
     <div class="rm-head">Reasoning Level</div>
-    <div class="rm-item selected" id="rm-default" onclick="selectReasoningLevel('default')">
-      <div><div class="rm-item-name">Default</div><div class="rm-item-desc">Balanced reasoning. Good for most tasks.</div></div>
-    </div>
-    <div class="rm-item" id="rm-low" onclick="selectReasoningLevel('low')">
+    <div class="rm-item selected" id="rm-low" onclick="selectReasoningLevel('low')">
       <div><div class="rm-item-name">Low</div><div class="rm-item-desc">Minimal reasoning. Fastest, best for simple Q&A.</div></div>
-    </div>
-    <div class="rm-item" id="rm-medium" onclick="selectReasoningLevel('medium')">
-      <div><div class="rm-item-name">Medium</div><div class="rm-item-desc">Moderate depth. Good balance of speed and quality.</div></div>
     </div>
     <div class="rm-item" id="rm-high" onclick="selectReasoningLevel('high')">
       <div><div class="rm-item-name">High</div><div class="rm-item-desc">Deep reasoning. Best for complex code &amp; math.</div></div>
-    </div>
-    <div class="rm-item" id="rm-rapid" onclick="selectReasoningLevel('rapid')">
-      <div><div class="rm-item-name">Rapid</div><div class="rm-item-desc">Quick structured thinking. Speed over depth.</div></div>
-    </div>
-    <div class="rm-item" id="rm-max" onclick="selectReasoningLevel('max')">
-      <div><div class="rm-item-name">Max</div><div class="rm-item-desc">Maximum effort. Slowest, highest quality.</div></div>
     </div>
   </div>
 </div>
@@ -1305,9 +1293,9 @@ body.themed .speed-timer {
             <div class="ak-tr"><div><code>tools</code></div><div>array</div><div>optional</div></div>
             <div class="ak-tr"><div><code>tool_choice</code></div><div>string|object</div><div><code>auto</code></div></div>
             <div class="ak-tr"><div><code>response_format</code></div><div>object</div><div>optional</div></div>
-            <div class="ak-tr"><div><code>reasoning_effort</code></div><div>string</div><div>medium</div></div>
+            <div class="ak-tr"><div><code>reasoning_effort</code></div><div>string</div><div>low</div></div>
           </div>
-          <div class="ak-hint" style="margin-top:8px;"><code>model</code> is ignored, always serves <code>voidv1-flash</code>. <code>reasoning_effort</code>: <code>low</code> | <code>medium</code> | <code>high</code>.</div>
+          <div class="ak-hint" style="margin-top:8px;"><code>model</code> is ignored, always serves <code>voidv1-flash</code>. <code>reasoning_effort</code>: <code>none</code> | <code>low</code> | <code>high</code>.</div>
         </div>
 
         <div class="ak-mini-title" style="margin-top:14px;">Example</div>
@@ -1361,7 +1349,7 @@ print(r.json())<button class="ak-code-copy ak-example-copy" onclick="copyCode(th
       <div class="ak-table" style="margin-bottom:14px;">
         <div class="ak-tr ak-tr-2 ak-th"><div>Level</div><div>Behavior</div></div>
         <div class="ak-tr ak-tr-2"><div><code>low</code></div><div>Fast, minimal reasoning. Best for simple Q&amp;A.</div></div>
-        <div class="ak-tr ak-tr-2"><div><code>medium</code></div><div>Balanced. Recommended for most tasks.</div></div>
+        <div class="ak-tr ak-tr-2"><div><code>none</code></div><div>No thinking. Instant answers.</div></div>
         <div class="ak-tr ak-tr-2"><div><code>high</code></div><div>Deep reasoning. Best for complex code &amp; math.</div></div>
       </div>
       <div class="ak-mini-title" style="margin-top:14px;">Pass it manually</div>
@@ -3413,12 +3401,8 @@ document.addEventListener('click',function(e){
 
 /* ─── REASONING LEVEL MENU ─── */
 const REASONING_LEVELS={
-  default:{ label:'Default', effort:'medium' },
   low:    { label:'Low',     effort:'low'    },
-  medium: { label:'Medium',  effort:'medium' },
   high:   { label:'High',    effort:'high'   },
-  rapid:  { label:'Rapid',   effort:'low'    },
-  max:    { label:'Max',     effort:'high'   },
 };
 let _reasoningMenuOpen=false;
 
@@ -3439,7 +3423,7 @@ function updateReasoningBtn(){
     btn.style.display=(modelSupportsThink&&thinkActive)?'':'none';
     if(modelSupportsThink&&thinkActive){
       const lbl=document.getElementById('reasoning-btn-label');
-      if(lbl)lbl.textContent=REASONING_LEVELS[S.reasoningLevel]?.label||'Default';
+      if(lbl)lbl.textContent=REASONING_LEVELS[S.reasoningLevel]?.label||'Low';
     }
   }
 }
@@ -3476,7 +3460,7 @@ function selectReasoningLevel(level){
   closeReasoningMenu();
 }
 function getReasoningEffort(){
-  return REASONING_LEVELS[S.reasoningLevel]?.effort||'medium';
+  return REASONING_LEVELS[S.reasoningLevel]?.effort||'low';
 }
 
 const LEAK_LINE_RE=[/---\s*WEB SEARCH RESULTS\s*---/i,/---\s*END SEARCH RESULTS\s*---/i,/^\s*DIRECT\s*ANSWER\s*:/i,/\[CODE MODE\b/i,/\[Current date and time\]/i,/\[Reasoning context above/i,/\[Continue from where/i,/\[Search complete/i,/<context>|<\/context>/i];
@@ -3528,7 +3512,7 @@ async function doSearch(q){try{const r=await fetch('/api/search',{method:'POST',
 function buildSearchCtx(sd){if(!sd)return'';let c='\n\nRelevant web information:\n';if(sd.answer)c+='Summary: '+sd.answer+'\n';(sd.results||[]).forEach(r=>{let host='';try{host=new URL(r.url).hostname.replace('www.','');}catch(e){host='';}c+='- '+r.title+(host?' ('+host+')':'')+': '+r.snippet+'\n';});return c;}
 
 /* ─── STATE ─── */
-const S={convos:{},activeId:null,busy:false,abort:null,model:'0',modes:new Set(['think']),reasoningLevel:'default',settings:{timestamps:false,autoscroll:true,save:true,webSearchAuto:true,speedTimer:false,turboMode:false,longOutput:false,reduceAnimations:false}};
+const S={convos:{},activeId:null,busy:false,abort:null,model:'0',modes:new Set(['think']),reasoningLevel:'low',settings:{timestamps:false,autoscroll:true,save:true,webSearchAuto:true,speedTimer:false,turboMode:false,longOutput:false,reduceAnimations:false}};
 var _attachedFiles = [];
 
 /* ═══ SLASH LINKS – add your shortcuts here ═══ */
