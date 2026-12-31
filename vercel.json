@@ -8,7 +8,7 @@
     { "source": "/api/v1/chat/model",        "destination": "/api/v1/chat/model.js" },
     { "source": "/api/v1/models",            "destination": "/api/v1/chat/model.js" },
     { "source": "/v1/models",                "destination": "/api/v1/chat/model.js" },
-    { "source": "/v1/chat/completions",      "destination": "/api/v1/chat/completions.js" },
+    { "source": "/v1/chat/completions",      "destination": "/api/v1/chat/stream" },
     { "source": "/api/v1/chat/completions",  "destination": "/api/v1/chat/completions.js" }
   ],
   "headers": [
