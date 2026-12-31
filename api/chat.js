@@ -1,6 +1,6 @@
 export const config = { runtime: 'edge' };
 
-import { UPSTREAM_URL, UPSTREAM_MODEL, upstreamHeaders, clampMaxTokens, reasoningParams } from './_upstream.js';
+import { upstreamFetch, UPSTREAM_MODEL, upstreamHeaders, clampMaxTokens, reasoningParams } from './_upstream.js';
 import searchHandler from './search.js';
 
 /* Every public model is the same upstream (Nemotron 3 Nano Omni
@@ -222,7 +222,7 @@ async function upstreamStream({ request, messages, model, temperature, maxTokens
   if (tools) { body.tools = tools; body.tool_choice = 'auto'; }
   const collected = { reasoningText: '', contentText: '', toolCalls: [], finishReason: null, errorStatus: null };
   let response;
-  try { response = await fetch(UPSTREAM_URL, { method: 'POST', headers: upstreamHeaders(), body: safeJson(body), signal: request.signal }); }
+  try { response = await upstreamFetch({ method: 'POST', headers: upstreamHeaders(), body: safeJson(body), signal: request.signal }); }
   catch {
     collected.errorStatus = 0;
     const msg = request.signal?.aborted ? '\n[Stopped]' : 'Network error. Please try again.';

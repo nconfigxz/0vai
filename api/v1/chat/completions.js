@@ -1,6 +1,6 @@
 export const config = { runtime: 'edge' };
 
-import { UPSTREAM_URL, UPSTREAM_MODEL, upstreamHeaders, clampMaxTokens, reasoningParams } from '../../_upstream.js';
+import { upstreamFetch, UPSTREAM_MODEL, upstreamHeaders, clampMaxTokens, reasoningParams } from '../../_upstream.js';
 
 const MODEL = UPSTREAM_MODEL; // Nemotron 3 Nano Omni Reasoning via NVIDIA NIM
 const PUBLIC_MODEL = 'Void V1 Flash';
@@ -327,7 +327,7 @@ export default async function handler(request) {
 
   let upstream;
   try {
-    upstream = await fetch(UPSTREAM_URL, { method: 'POST', headers: upstreamHeaders(), body: JSON.stringify(upstreamBody), signal: request.signal });
+    upstream = await upstreamFetch({ method: 'POST', headers: upstreamHeaders(), body: JSON.stringify(upstreamBody), signal: request.signal });
   } catch (e) {
     if (request.signal?.aborted) return error('Request cancelled.', 'cancelled', 499);
     console.error('upstream fetch failed', String(e));

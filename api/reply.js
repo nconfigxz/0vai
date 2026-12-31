@@ -11,7 +11,7 @@ export const config = { runtime: 'edge' };
    so thinking is neither shown nor stored here.
    ═══════════════════════════════════════════════════════════════════ */
 
-import { UPSTREAM_URL, UPSTREAM_MODEL, upstreamHeaders, reasoningParams } from './_upstream.js';
+import { upstreamFetch, UPSTREAM_MODEL, upstreamHeaders, reasoningParams } from './_upstream.js';
 
 const REPLY_MODEL = UPSTREAM_MODEL;
 
@@ -99,7 +99,7 @@ export default async function handler(req){
   const timeout = setTimeout(() => ctrl.abort(), 25000);
 
   try{
-    const res = await fetch(UPSTREAM_URL, {
+    const res = await upstreamFetch({
       method: 'POST',
       headers: upstreamHeaders(),
       body: JSON.stringify({
